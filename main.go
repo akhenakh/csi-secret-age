@@ -39,7 +39,28 @@ func slogLevel(level string) (slog.Level, error) {
 	}
 }
 
+func newKubernetesClient(cfg Config) (kubernetes.Interface, error) {
+	if cfg.DevMode {
+		return fake.NewSimpleClientset(), nil
+	}
+	k8sConfig, err := rest.InClusterConfig()
+	if err != nil {
+		return nil, err
+	}
+	return kubernetes.NewForConfig(k8sConfig)
+}
+
 func main() {
+	// One-shot key rotation. It parses its own config and exits when done so
+	// the gRPC and HTTP servers are never started.
+	if len(os.Args) > 1 && os.Args[1] == "migrate-pq" {
+		if err := runMigrationCommand(context.Background(), os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "migrate-pq:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	var cfg Config
 	if err := env.Parse(&cfg); err != nil {
 		fmt.Printf("failed to parse config: %+v\n", err)
@@ -70,32 +91,29 @@ func main() {
 		logger.Warn("runtime/secret NOT active (experiment disabled or unsupported platform). Plaintext secrets may linger in heap memory.")
 	}
 
-	var k8sClient kubernetes.Interface
 	if cfg.DevMode {
 		logger.Warn("DEV MODE enabled: using fake Kubernetes client and auto-generated master key")
-		k8sClient = fake.NewSimpleClientset()
-	} else {
-		k8sConfig, err := rest.InClusterConfig()
-		if err != nil {
-			logger.Error("Failed to get in-cluster config", "error", err)
-			os.Exit(1)
-		}
-		var errClient error
-		k8sClient, errClient = kubernetes.NewForConfig(k8sConfig)
-		if errClient != nil {
-			logger.Error("Failed to create k8s client", "error", errClient)
-			os.Exit(1)
-		}
+	}
+	k8sClient, err := newKubernetesClient(cfg)
+	if err != nil {
+		logger.Error("Failed to create Kubernetes client", "error", err)
+		os.Exit(1)
 	}
 
 	// Auto-generate a throwaway key in dev mode so the vault is immediately usable
 	if cfg.DevMode && cfg.MasterKey == "" && cfg.KMSCiphertext == "" && cfg.GCPKMSCiphertext == "" {
-		identity, err := age.GenerateX25519Identity()
-		if err != nil {
-			logger.Error("Failed to generate dev mode master key", "error", err)
+		var identity *age.HybridIdentity
+		var genErr error
+		secret.Do(func() {
+			identity, genErr = age.GenerateHybridIdentity()
+			if genErr == nil {
+				cfg.MasterKey = identity.String()
+			}
+		})
+		if genErr != nil {
+			logger.Error("Failed to generate dev mode master key", "error", genErr)
 			os.Exit(1)
 		}
-		cfg.MasterKey = identity.String()
 		logger.Info("Dev mode auto-generated master key", "key", cfg.MasterKey)
 	}
 

@@ -22,6 +22,11 @@ Without `go.work`, building the base project pulls zero GCP SDK packages — `go
 
 ### 1. Generate an age key
 
+Use `age-keygen` v1.4.0+ so the identity is post-quantum
+(`AGE-SECRET-KEY-PQ-1...`). For an existing vault encrypted with a legacy
+X25519 key, follow [PQ_MIGRATION.md](PQ_MIGRATION.md) instead: the new identity
+is produced by `csi-secret-age migrate-pq` and then wrapped below.
+
 ```bash
 age-keygen -o key.txt
 ```

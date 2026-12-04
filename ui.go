@@ -191,7 +191,7 @@ const adminHTML = `
         
         <form action="/unlock" method="POST" style="margin-top: 20px; text-align: left;">
             <div class="form-group">
-                <label>Enter Master Key (AGE-SECRET-KEY-1...)</label>
+                <label>Enter Master Key (AGE-SECRET-KEY-PQ-1...)</label>
                 <input type="password" name="master_key" required placeholder="Paste your age master key here">
             </div>
             <button type="submit" style="width: 100%;">Unlock Vault</button>

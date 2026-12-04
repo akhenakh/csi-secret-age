@@ -41,7 +41,7 @@ import (
 
 // Helper: Generate a throwaway age key for testing
 func generateTestMasterKey(tb testing.TB) string {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := age.GenerateHybridIdentity()
 	require.NoError(tb, err)
 	return identity.String()
 }
@@ -249,7 +249,7 @@ func TestVaultManager_LockedState(t *testing.T) {
 
 // TestUnlockWithKeygenFileFormat is a regression test for the case where the
 // master key is provided as a full age-keygen file (with "# created" /
-// "# public key" comment headers) rather than a bare AGE-SECRET-KEY-1 line.
+// "# public key" comment headers) rather than a bare AGE-SECRET-KEY-PQ-1 line.
 // KMS and file-backed providers commonly return this format; Unlock must
 // tolerate it instead of failing with "malformed secret key".
 func TestUnlockWithKeygenFileFormat(t *testing.T) {
@@ -260,7 +260,7 @@ func TestUnlockWithKeygenFileFormat(t *testing.T) {
 		VaultNamespace:  "kube-system",
 	}
 
-	identity, err := age.GenerateX25519Identity()
+	identity, err := age.GenerateHybridIdentity()
 	require.NoError(t, err)
 
 	// Reproduce the exact format emitted by `age-keygen`.

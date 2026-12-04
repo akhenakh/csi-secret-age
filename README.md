@@ -11,7 +11,7 @@ No external databases or heavy Vault installations are required.
 * **Cold Start / Lock Mode:** The provider starts in a "Locked" state. It can be unlocked manually via the Web UI, via an environment variable, or seamlessly via Cloud KMS integrations. When a key provider is configured, the automatic unlock is retried with backoff, so a node that reboots before its network is up unlocks itself instead of staying locked.
 * **Two-Layer Access Control:** Per-namespace path-pattern policies restrict which namespaces or specific workloads can access which subtrees. Web UI JWT permissions restrict which users can manage which parts of the tree.
 * **Web UI JWT Permissions:** In production (non-dev mode), the Web UI can enforce JWT-based RBAC so users only see and manage the parts of the tree they own.
-* **Modern Cryptography:** Powered by the modern, secure `filippo.io/age` encryption standard.
+* **Modern Cryptography:** Powered by `filippo.io/age` v1.4.0 with post-quantum hybrid keys (ML-KEM-768 + X25519). Legacy X25519 master keys are rejected; see [PQ_MIGRATION.md](PQ_MIGRATION.md) to rotate an existing vault.
 * **Cloud KMS Ready:** Extensible `MasterKeyProvider` interface allows fetching the master unlock key from AWS KMS, GCP KMS, or Azure KeyVault.
 * **Memory Safe:** Built using Go 1.24+ `runtime/secret` experiment. All decryption, JSON parsing, and string manipulation happen inside a secure execution enclave. Plaintext secrets are strictly zeroed out from heap memory when no longer needed.
 * **Reload Configuration:"** Watch for permissions file changes and reload without a need to restart the applications.
@@ -28,7 +28,7 @@ No external databases or heavy Vault installations are required.
      --namespace kube-system --set syncSecret.enabled=true
    ```
    Use `--set syncSecret.enabled=true` only if you want the driver to create regular Kubernetes `Secret` objects from mounted files via `secretObjects`.
-3. `age` CLI installed locally to generate your master key (`brew install age` or `apt install age`).
+3. `age` CLI v1.4.0+ installed locally to generate your master key (`brew install age` or `apt install age`). Older versions generate legacy X25519 keys, which this provider no longer accepts.
 
 ---
 
@@ -39,10 +39,14 @@ Generate an `age` key pair. This is the master key the CSI provider will use to 
 ```bash
 age-keygen -o key.txt
 cat key.txt
-# Public key: age1...
-# AGE-SECRET-KEY-1...
+# Public key: age1pq1...
+# AGE-SECRET-KEY-PQ-1...
 ```
 *Keep this key safe! If you lose it, your vault cannot be recovered.*
+
+Existing installations encrypted with a legacy X25519 key must be rotated once;
+see [PQ_MIGRATION.md](PQ_MIGRATION.md) for the procedure, including KMS-backed
+deployments.
 
 ### 2. Deploy the CSI Provider
 Apply the RBAC and DaemonSet manifests.
@@ -67,7 +71,7 @@ kubectl port-forward -n kube-system ds/csi-secret-age 8090:8090
 ```
 1. Open http://localhost:8090 in your browser.
 2. You will see the **Vault Locked 🔒** screen.
-3. Paste your `AGE-SECRET-KEY-...` into the form and click **Unlock**.
+3. Paste your `AGE-SECRET-KEY-PQ-1...` into the form and click **Unlock**. Legacy `AGE-SECRET-KEY-1...` keys are rejected with a migration hint.
 
 *(Note: You can also choose to mount the master key as an environment variable `MASTER_KEY`, read it from a file via `MASTER_KEY_FILE`, or implement the `MasterKeyProvider` interface to fetch it from a Cloud KMS automatically on boot).*
 

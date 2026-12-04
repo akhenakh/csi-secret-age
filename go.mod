@@ -3,7 +3,7 @@ module github.com/akhenakh/csi-secret-age
 go 1.27.4
 
 require (
-	filippo.io/age v1.3.2
+	filippo.io/age v1.4.0
 	github.com/akhenakh/csi-secret-age/awskms v0.0.0-20260623201807-67ae9a42873b
 	github.com/akhenakh/csi-secret-age/gcpkms v0.0.0-20260623201807-67ae9a42873b
 	github.com/caarlos0/env/v11 v11.4.1

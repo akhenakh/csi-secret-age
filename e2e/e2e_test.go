@@ -198,7 +198,7 @@ func deployDriver(t *testing.T) string {
 	t.Log("Deploying CSI Driver Manifests...")
 
 	// Generate a throwaway age master key for the e2e test
-	identity, err := age.GenerateX25519Identity()
+	identity, err := age.GenerateHybridIdentity()
 	if err != nil {
 		t.Fatalf("Failed to generate age master key: %v", err)
 	}

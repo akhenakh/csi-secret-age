@@ -49,6 +49,10 @@ var ErrVaultLocked = errors.New("Vault is currently locked. Master key is requir
 // Replacing the key of a running vault would break every mount and write.
 var ErrVaultAlreadyUnlocked = errors.New("vault is already unlocked")
 
+// ErrLegacyMasterKey is returned when a pre-quantum X25519 identity is supplied.
+// The vault must be rotated with `csi-secret-age migrate-pq`.
+var ErrLegacyMasterKey = errors.New("legacy X25519 master key is not supported; run 'csi-secret-age migrate-pq' to rotate the vault to a post-quantum key")
+
 // ErrNoMasterKeyConfigured is returned by a MasterKeyProvider that has no key to
 // supply at all (e.g. an empty MASTER_KEY with no cloud KMS configured). The
 // auto-unlock loop treats it as terminal: the vault stays locked until an
@@ -56,9 +60,10 @@ var ErrVaultAlreadyUnlocked = errors.New("vault is already unlocked")
 var ErrNoMasterKeyConfigured = errors.New("no master key configured")
 
 // vaultKeyError marks an unlock failure caused by the key material itself
-// (malformed, not an X25519 identity, or not a recipient of the stored vault)
-// rather than by a transient condition such as an unreachable Kubernetes API or
-// KMS endpoint. Auto-unlock retries the former slowly and the latter fast.
+// (malformed, not a post-quantum identity, or not a recipient of the stored
+// vault) rather than by a transient condition such as an unreachable Kubernetes
+// API or KMS endpoint. Auto-unlock retries the former slowly and the latter
+// fast.
 type vaultKeyError struct{ err error }
 
 func (e *vaultKeyError) Error() string { return e.err.Error() }
@@ -75,7 +80,7 @@ type VaultManager struct {
 	keyProvider MasterKeyProvider
 
 	mu       sync.RWMutex
-	identity *age.X25519Identity
+	identity *age.HybridIdentity
 	isLocked bool
 
 	// unlockKick wakes the auto-unlock loop when a mount is refused, so a node
@@ -125,26 +130,35 @@ func (m *VaultManager) Unlock(ctx context.Context, masterKey string) error {
 	}
 
 	var parseErr error
-	var identity *age.X25519Identity
+	var identity *age.HybridIdentity
 
 	// Protect parsing inside secret.Do so temporary strings are zeroed.
-	// ParseIdentities (rather than ParseX25519Identity) is used so the key may
-	// be supplied either as a bare AGE-SECRET-KEY-1... line or as a full
-	// age-keygen file, which carries "# created" / "# public key" comment
-	// headers. KMS/file-backed providers commonly return the latter.
+	// ParseIdentities is used so the key may be supplied either as a bare
+	// AGE-SECRET-KEY-PQ-1... line or as a full age-keygen file, which carries
+	// "# created" / "# public key" comment headers. KMS/file-backed providers
+	// commonly return the latter. Only post-quantum identities are accepted;
+	// legacy X25519 keys need the one-shot migration command.
 	secret.Do(func() {
 		ids, err := age.ParseIdentities(strings.NewReader(masterKey))
 		if err != nil {
 			parseErr = err
 			return
 		}
+		var legacy bool
 		for _, id := range ids {
-			if x, ok := id.(*age.X25519Identity); ok {
-				identity = x
+			switch id := id.(type) {
+			case *age.HybridIdentity:
+				identity = id
 				return
+			case *age.X25519Identity:
+				legacy = true
 			}
 		}
-		parseErr = errors.New("no X25519 identity found in master key")
+		if legacy {
+			parseErr = ErrLegacyMasterKey
+			return
+		}
+		parseErr = errors.New("no post-quantum identity found in master key")
 	})
 
 	if parseErr != nil {
@@ -168,7 +182,7 @@ func (m *VaultManager) Unlock(ctx context.Context, masterKey string) error {
 
 // verifyIdentity checks that identity can decrypt the stored vault. A missing
 // or empty vault Secret is accepted so a fresh installation can bootstrap.
-func (m *VaultManager) verifyIdentity(ctx context.Context, identity *age.X25519Identity) error {
+func (m *VaultManager) verifyIdentity(ctx context.Context, identity *age.HybridIdentity) error {
 	sec, err := m.k8sClient.CoreV1().Secrets(m.config.VaultNamespace).Get(ctx, m.config.VaultSecretName, metav1.GetOptions{})
 	if err != nil {
 		if k8serrors.IsNotFound(err) {
@@ -246,7 +260,7 @@ func (m *VaultManager) LoadAndDecrypt(ctx context.Context) (*VaultTree, error) {
 	return tree, nil
 }
 
-func encryptTree(tree *VaultTree, identity *age.X25519Identity) ([]byte, error) {
+func encryptTree(tree *VaultTree, identity *age.HybridIdentity) ([]byte, error) {
 	var result []byte
 	var encErr error
 	secret.Do(func() {
